@@ -1,90 +1,67 @@
 package main
 
 import (
+	"context"
 	"fmt"
-	"strconv"
+	"log"
+	"os"
 
+	"github.com/Nobsmoke123/go-todo-app/controller"
 	"github.com/gofiber/fiber/v2"
+	"github.com/joho/godotenv"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
-type Todo struct {
-	ID        int    `json:"id"`
-	Completed bool   `json:"completed"`
-	Task      string `json:"task"`
-}
+var collection *mongo.Collection
 
 func main() {
-	fmt.Println("Hello Worlds")
+	err := godotenv.Load(".env")
 
-	todos := []Todo{}
+	if err != nil {
+		log.Fatal("Error loading .env file")
+	}
+
+	PORT := os.Getenv("PORT")
+	MONGO_DB_URI := os.Getenv("MONGO_DB_URI")
+
+	clientOptions := options.Client().ApplyURI(MONGO_DB_URI)
+	client, err := mongo.Connect(context.Background(), clientOptions)
+
+	defer client.Disconnect(context.Background())
+
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	err = client.Ping(context.Background(), nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Println("Connected to MongoDB Atlas.")
+
+	DB_NAME := os.Getenv("DBNAME")
+	COLLECTION := os.Getenv("COLLECTION")
+
+	collection = client.Database(DB_NAME).Collection(COLLECTION)
 
 	app := fiber.New()
 
 	// Get all
-	app.Get("/api/todos", func(c *fiber.Ctx) error {
-		return c.Status(200).JSON(todos)
-	})
+	app.Get("/api/todos", controller.ListTodos(collection))
 
 	// Get one
-	app.Get("/api/todos/:id", func(c *fiber.Ctx) error {
-		id := c.Params("id")
-
-		todo_id, _ := strconv.Atoi(id)
-
-		for i, todo := range todos {
-			if todo.ID == todo_id {
-				return c.Status(200).JSON(todos[i])
-			}
-		}
-
-		return c.Status(404).JSON(fiber.Map{"message": fmt.Sprintf("Todo with id #%d not found.", todo_id)})
-	})
+	app.Get("/api/todos/:id", controller.GetTodo(collection))
 
 	// Post
-	app.Post("/api/todos", func(c *fiber.Ctx) error {
-		todo := &Todo{}
-
-		if err := c.BodyParser(todo); err != nil {
-			return err
-		}
-
-		if todo.Task == "" {
-			return c.Status(400).JSON(fiber.Map{"message": "Todo task can not be empty."})
-		}
-
-		todo.ID = len(todos) + 1
-		todos = append(todos, *todo)
-
-		return c.Status(201).JSON(todo)
-	})
+	app.Post("/api/todos", controller.CreateTodo(collection))
 
 	// Update todo
-	app.Patch("/api/todos/:id", func(c *fiber.Ctx) error {
-		id := c.Params("id")
-		todo_id, _ := strconv.Atoi(id)
-
-		for i, todo := range todos {
-			if todo.ID == todo_id {
-				todos[i].Completed = true
-				return c.Status(203).JSON(todos[i])
-			}
-		}
-		return c.Status(404).JSON(fiber.Map{"message": fmt.Sprintf("Todo with id #%d not found", todo_id)})
-	})
+	app.Patch("/api/todos/:id", controller.UpdateTodo(collection))
 
 	// Delete todo
-	app.Delete("/api/todos/:id", func(c *fiber.Ctx) error {
-		id := c.Params("id")
-		todo_id, _ := strconv.Atoi(id)
+	app.Delete("/api/todos/:id", controller.DeleteTodo(collection))
 
-		for i, todo := range todos {
-			if todo.ID == todo_id {
-				todos = append(todos[:i], todos[i+1:]...)
-				return c.Status(203).JSON(todo)
-			}
-		}
-		return c.Status(404).JSON(fiber.Map{"message": fmt.Sprintf("Todo with id #%d not found", todo_id)})
-	})
-
-	app.Listen(":4000")
+	log.Fatal(app.Listen(":" + PORT))
 }
